@@ -1,261 +1,121 @@
-# claudefxxk — Claude 指纹重置工具
+# claudefxxk v4 — Claude 指纹重置与 Fail-Closed 隔离工具箱
 
-让 Claude Code CLI 不认识这台电脑。
+让 Claude Code CLI 不认识这台电脑，并提供可验证的 **Fail-Closed 代理守卫**、**独立防泄露浏览器**、**只读环境自检与断线演练**以及**零联网被动额度钩子**。
 
-**[English Version →](README.en.md)** · **[AI Agent 请读 →](AGENTS.md)**
-
----
-
-## 这是什么
-
-`claudefxxk` 是一组 macOS 上的 bash 脚本，用于：
-
-1. **完全隔离** — 彻底清理 Claude Code CLI 的身份痕迹
-2. **指纹重置** — 重新安装 CLI 后生成全新 userID
-3. **白名单恢复** — 只恢复你备份的自定义资产（skills、hooks、plugins、CLAUDE.md 等）
-
-**核心设计原则：**
-- 显式配置，绝不静默扫描 `$HOME`
-- 条件执行，工具不存在时 soft warning，不静默跳过
-- Dry-Run 先行，destructive 操作只打印不执行
-- 白名单恢复，不恢复任何可能携带旧指纹的数据
+**[English Version →](README.en.md)** · **[AI Agent 请读 →](AGENTS.md)** · **[完整隔离与验证清单 →](docs/isolation-checklist.md)**
 
 ---
 
-## 它会做什么
+## v4 重大升级亮点（相比 v3）
 
-| 能力 |
-|------|
-| 终止所有 Claude / claude / claude-code 进程 |
-| 删除 `~/.claude.json` 及其全部衍生文件（`.backup*`、`.tmp.*` 临时身份快照、`*.bak*` 第三方备份） |
-| 删除 Keychain 中的 Claude 凭证 |
-| 清理 npm cache 中的 claude-code |
-| 删除 `~/.config/Claude` 和 Desktop App |
-| 清理浏览器中的 Claude 相关数据（可选） |
-| 清理 shell history 中的 claude 记录（可选） |
-| 重新安装 Claude Code CLI（可选） |
-| 白名单恢复你的 skills / hooks / plugins / CLAUDE.md |
-| 对比新旧 userID，确认身份已重置 |
-
----
-
-## 它不会做什么
-
-| 不会做的事 | 说明 |
-|------------|------|
-| **不会删除你的代码文件** | 只清理 Claude 相关痕迹，不动你的项目代码 |
-| **不会删除 git repository** | 不碰任何 `.git/` 目录 |
-| **不会修改系统级配置** | 只修改可选的 git email 和 `.zshrc` proxy marker |
-| **不会扫描整个 `$HOME`** | 只清理你显式配置的 `CLEAN_ROOTS` |
-| **不会删除 MMS 主进程或配置** | 只终止 MMS 下的 Claude 子进程，保留 MMS |
-| **不保证绕过任何平台风控** | 这是一个开发/调试工具，不是绕过服务条款的产品 |
-| **不会自动帮你登录 Claude** | 重装后需要手动 OAuth 登录 |
+1. **Keychain 动态通配清零**：不再只删写死服务名，自动解析 `security dump-keychain` 删净所有带 8 位哈希后缀的 `Claude Code-credentials-*`、`Claude Code-write-check`、`Claude Safe Storage`。
+2. **Chrome 96+ `Network/Cookies` 修复 + 多浏览器覆盖**：同时清理 `<profile>/Network/Cookies` 与旧 `<profile>/Cookies`，覆盖 Chrome / Edge / Brave / Arc，含 `claude.app` 等完整域名集合。
+3. **补全隐藏残留**：显式纳入 Desktop `ant-did`、`Claude-3p`、`~/Library/Services/Claude - *.workflow`、`NativeMessagingHosts`、LaunchAgents、npm 全局包与缓存、Homebrew 检查，以及 `node`/`bun`/`Claude Helper` 子进程清理。
+4. **全量动态备份（告别 9 个写死 skill）**：直接从当前活跃目录（`${CLAUDE_CONFIG_DIR:-~/.claude}`）完整备份 `CLAUDE.md`、`RTK.md`、`keybindings.json`、全部 `skills/`、`agents/`、`commands/`、`hooks/`、`output-styles/`、`plugins/`、`read-once/`、`rm-guard/`；对 `settings.json` 与 `settings.local.json` **双脱敏**；单独提取用户级 `mcpServers`（零身份字段）。
+5. **独立零软链隔离模式（`CLAUDE_CONFIG_DIR`）**：防止后台运行的其他内置 `claude-code` runner 工具写入 `~/.claude.json` 导致与官方订阅共享 `userID` / `machineID`。
+6. **Fail-Closed 代理守卫（`setup-proxy.sh` v4）**：彻底移除旧版「找不到代理就直连」与明文 `http://ip-api.com`；端口不通、出口 IP 不匹配或上游不可达直接 **`exit 97` 拒启**；自动注入 `BROWSER=/usr/bin/true`（防 OAuth 误弹默认浏览器）、`NODE_USE_ENV_PROXY=1`、显式内网 `NO_PROXY`、可选 `TZ`/`LANG`/`CLAUDE_CONFIG_DIR`/`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`。
+7. **新增 3 件实战利器**：
+   - [`scripts/verify-claude-env.sh`](scripts/verify-claude-env.sh)：只读全量审计 + `--drill` 断口/漂移/直连实战演练；
+   - [`scripts/launch-isolated-browser.sh`](scripts/launch-isolated-browser.sh)：独立 Profile 防泄露专车浏览器（已避开 `--proxy-bypass-list="<-loopback>"` 破坏 OAuth 回调暗坑，自动写 `intl.accept_languages`、检测代理扩展自动 `--disable-extensions`）；
+   - [`templates/passive-usage-snapshot.sh`](templates/passive-usage-snapshot.sh)：零联网纯被动 `statusLine` 额度快照钩子（0 额外请求、0 Keychain、0 子进程）。
+8. **安全默认模板**：`templates/settings.json` 改回 `defaultMode: "default"`，移除 `skipDangerousModePermissionPrompt`。
 
 ---
 
-## 不建议做的事情
+## 它会做什么 / 不会做什么
 
-1. **不要在 MMS / Claude CLI session 内运行主脚本**
-   - 脚本会检测 `$HOME` 虚拟化，如果在 MMS 内运行会直接退出
-   - 请在系统原生 Terminal / iTerm2 中运行
-
-2. **不要跳过 Dry-Run**
-   - 首次使用前务必先 `DRY_RUN=1` 跑一次，确认它要做什么
-
-3. **不要在没有备份的情况下运行**
-   - 先运行 `backup-missing-to-safe-zone.sh`，确认资产已备份
-
-4. **不要期望这是"一键解封"**
-   - 这是一个开发/调试工具，不是绕过平台规则的产品
+| 会做什么 | 不会做什么 |
+|---|---|
+| 终止 Claude / Desktop Helper / `node`/`bun` 拉起的 CLI 进程 | **不删除项目源码**，不碰任何 `.git/` 目录 |
+| 清除 `~/.claude.json*`（含 `.tmp.*` / `*.bak*`）与配置目录（支持 `CLAUDE_CONFIG_DIR`） | **不静默扫描整个 `$HOME`**（只清理显式配置的 `CLEAN_ROOTS`） |
+| 动态通配清空 Keychain 中全部 Claude / Anthropic 凭证 | **不删除 MMS / OpenCode / Paseo / Droid / Orca 等工具本体** |
+| 清理 Desktop `ant-did` / `Claude-3p` / `Services` / `NativeMessagingHosts` / 缓存 | **不自动登录 Claude**（重装后手动 OAuth） |
+| 清理 Chromium 系 `Network/Cookies` / `IndexedDB`（可选）与环境变量污染扫描 | **不保证绕过平台风控**（本工具仅供开发调试与环境隔离） |
+| 白名单全量恢复自定义资产与 `mcpServers`（支持零软链实体模式） | **不向任何外部服务器上传本地数据** |
 
 ---
 
-## 建议自己修改或让 LLM 再检查的部分
+## 快速使用流程
 
-以下配置强烈建议你在使用前仔细检查，必要时让 LLM 帮你 review：
+> **⚠️ 必须在系统原生 Terminal / iTerm2 中运行**，严禁在 Claude / MMS 会话内运行（脚本检测到 `$HOME` 虚拟化会直接退出）。
 
-### 1. `~/.config/claudefxxk/config.sh` — 路径配置
-
-```bash
-CLEAN_ROOTS=(
-    "$HOME/your-project-a"
-    "$HOME/your-project-b"
-)
-```
-
-**务必确认**：这些目录确实包含你想要清理的 `.claude/` 痕迹，且没有放错路径。`CLEAN_ROOTS` 默认为空，不配置就不会清理任何项目级 `.claude` 数据。
-
-### 2. `templates/settings.json` — statusLine 路径
-
-```json
-"statusLine": {
-  "type": "command",
-  "command": "/bin/bash -c 'echo \"[Claude] $(date +%H:%M:%S) | $(whoami)@$(hostname -s)\"'"
-}
-```
-
-这是一个通用 fallback。如果你有自己的 `statusline-command.sh`，请在恢复后手动替换这个路径。
-
-### 3. MCP server 配置
-
-`MCP_PROJECTS` 中的项目会被扫描 `mcp.json`。请确认这些项目的 `mcp.json` 不包含敏感凭证（如 API key、token）。
-
-### 4. 权限配置（permissions.allow / deny）
-
-默认配置允许较广泛的 bash 命令。如果你所在环境有特殊安全要求，请让 LLM 帮你审查 `templates/settings.json` 中的 `permissions` 字段。
-
----
-
-## Dry-Run 模式详解
-
-### 怎么跑
-
-```bash
-DRY_RUN=1 ./scripts/claude-nuke-and-restore.sh
-```
-
-### Dry-Run 会做什么
-
-- 打印所有 `rm`、`pkill`、`cp` 等 destructive 命令（前缀 `[DRY-RUN]`）
-- 运行无害的只读检查（`pgrep`、`git status`、`ls`、`python3 -c` 等）
-- 让你看到脚本会访问哪些路径、清理哪些文件
-
-### Dry-Run 不会做什么
-
-- **不会执行任何文件删除**（rm 只打印）
-- **不会终止任何进程**（pkill 只打印）
-- **不会修改 .zshrc**（awk 只打印）
-- **不会实际 cp 任何文件**
-
-### Dry-Run 的安全边界
-
-Dry-run 仍然会做以下**只读操作**，这些不会影响你的文件：
-
-| 操作 | 说明 |
-|------|------|
-| `pgrep -x "claude"` | 只读进程查询 |
-| `git status --short` | 只读 git 状态 |
-| `ls -dt ...` | 只读目录列表 |
-| `python3 -c "json.load(...)"` | 只读 JSON 解析 |
-| `security dump-keychain` | 只读 keychain 查询（不会删除） |
-| `read -p "..."` | 交互式询问（你可以随时 Ctrl-C） |
-
-如果你连这些只读操作都不想让它执行，可以在阅读完脚本后，手动注释掉相关行。
-
----
-
-## 执行步骤
-
-### Step 0: 克隆
-
-```bash
-git clone git@github.com:CtriXin/claudefxxk.git
-cd claudefxxk
-```
-
-### Step 1: 配置
+### Step 1: 可选配置路径
 
 ```bash
 mkdir -p ~/.config/claudefxxk
 cat > ~/.config/claudefxxk/config.sh << 'EOF'
-# 用于 git dirty 检查
-SCAN_ROOTS=(
-    "$HOME/your-project-a"
-    "$HOME/your-project-b"
-)
-
-# 用于项目级 .claude 清理（默认空数组，不扫描任何目录）
-CLEAN_ROOTS=(
-    "$HOME/your-project-a"
-    "$HOME/your-project-b"
-)
-
-# MCP server 项目目录
-MCP_PROJECTS=(
-    "$HOME/your-project-a"
-)
+SCAN_ROOTS=("$HOME/your-project-a")
+CLEAN_ROOTS=("$HOME/your-project-a")
+MCP_PROJECTS=("$HOME/your-project-a")
 EOF
 ```
 
-### Step 2: 备份资产
+### Step 2: 全量无损备份自定义资产
 
 ```bash
 ./scripts/backup-missing-to-safe-zone.sh
 ```
 
-输出到 `~/claude_safe_zone/backup-run-YYYYMMDD-HHMMSS/`。确认包含 hooks/、skills-entity/、CLAUDE.md 等。
+输出至 `~/claude_safe_zone/backup-run-YYYYMMDD-HHMMSS/`（自动脱敏 `settings*.json` 并单独导出用户级 `mcpServers`）。
 
-### Step 3: Dry-Run 测试
+### Step 3: Dry-Run 预演 → 正式清理与恢复
 
 ```bash
+# 先 Dry-Run 确认全部操作（不删任何文件）
 DRY_RUN=1 ./scripts/claude-nuke-and-restore.sh
-```
 
-这会打印所有 18 个阶段将要执行的命令，但**不会实际删除任何文件**。
-
-### Step 4: 正式执行
-
-```bash
+# 如需启用独立零软链隔离目录（强烈推荐，与第三方内置 runner 彻底分家）：
+# CLAUDE_CONFIG_DIR="$HOME/.claude-isolated" ./scripts/claude-nuke-and-restore.sh
 ./scripts/claude-nuke-and-restore.sh
 ```
 
-按提示逐步确认。关键决策点：
-- Phase 0: API key 已处理？repo 已 push？
-- Phase 1: MMS 工作已保存？（如果 MMS 正在运行）
-- Phase 8: 先轻清当前活跃 Chrome profile 的 `Local Storage / Session Storage`，再在你确认已安全关闭 Chrome 后决定是否深度删除 `IndexedDB / Cookie DB`
-- Phase 15: 是否 npm 重新安装
-- Phase 16: 自动对比新旧 userID
-
-### Step 5: 安装代理（可选）
+### Step 4: 安装 Fail-Closed 代理守卫 & 启动独立浏览器
 
 ```bash
+# 安装 fail-closed claude-guard（宁断勿换，exit 97 拒启）
 ./scripts/setup-proxy.sh
 source ~/.zshrc
+
+# 启动独立隔离浏览器（OAuth 登录时将终端链接粘贴进此窗口）
+./scripts/launch-isolated-browser.sh \
+  --port 7891 --expect-ip <YOUR_EXIT_IP> --tz Australia/Sydney --lang en-AU
+```
+
+### Step 5: 只读自检与断线演练
+
+```bash
+./scripts/verify-claude-env.sh --proxy http://127.0.0.1:7891 --expect-ip <YOUR_EXIT_IP> --expect-loc AU --drill
 ```
 
 ---
 
 ## 目录结构
 
-```
+```text
 .
 ├── scripts/
-│   ├── claude-nuke-and-restore.sh      # 主脚本（18 阶段）
-│   ├── backup-missing-to-safe-zone.sh  # 资产备份 + 脱敏
-│   └── setup-proxy.sh                  # 代理安装
+│   ├── backup-missing-to-safe-zone.sh  # v4 动态全量资产备份 + 双脱敏 + mcpServers 提取
+│   ├── claude-nuke-and-restore.sh      # v4 18 阶段清理与白名单恢复（支持 CLAUDE_CONFIG_DIR 零软链）
+│   ├── setup-proxy.sh                  # v4 Fail-Closed 代理守卫安装器（exit 97，零直连回退）
+│   ├── verify-claude-env.sh            # v4 只读环境审计 + 断口/漂移/直连演练
+│   └── launch-isolated-browser.sh      # v4 防泄露独立 Profile 浏览器启动器
 ├── templates/
-│   ├── settings.json                   # 通用配置模板
+│   ├── settings.json                   # 安全默认模板（defaultMode: default）
+│   ├── passive-usage-snapshot.sh       # 零联网纯被动 statusLine 额度快照钩子
 │   └── mcp.json                        # 空 MCP 模板
 ├── docs/
+│   ├── isolation-checklist.md          # 完整域名/协议防漏/隔离要点与验证清单
 │   ├── EXECUTE.md                      # 执行手册
 │   └── review-notes.md                 # 设计决策
-├── .ai/
-│   └── agent-release-notes.md          # 发布记录
+├── AGENTS.md                           # 给 AI Agent 的指引
 ├── LICENSE                             # MIT
-└── README.md                           # 本文档（中文版）
+├── README.md                           # 中文文档
+└── README.en.md                        # English documentation
 ```
 
 ---
 
-## 系统要求
+## 系统要求与免责声明
 
-- macOS
-- bash 3.2+（macOS 默认）
-- python3
-- npm（用于重新安装 Claude Code CLI）
-
----
-
-## 免责声明
-
-本项目仅供学习和开发调试使用。使用本工具产生的任何后果由使用者自行承担。本项目不保证能够绕过任何平台的风控机制，也不鼓励违反任何服务条款的行为。
-
----
-
-## License
-
-MIT
-
----
-
-**[English Version →](README.en.md)**
+- macOS，bash 3.2+，python3，sqlite3（可选，用于深度清理 Cookie DB）。
+- 本项目仅供学习、开发调试与本地环境隔离使用，不保证绕过任何平台风控机制，使用本工具产生的后果由使用者自行承担。License: MIT。
